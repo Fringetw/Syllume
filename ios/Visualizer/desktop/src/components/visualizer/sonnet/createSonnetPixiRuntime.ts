@@ -253,9 +253,50 @@ export class SonnetPixiRuntime {
         });
         this.resizeObserver.observe(this.options.host);
         checkpoint?.('first-render-start');
-        this.app.renderer.render(this.app.stage);
+        this.renderFirstFrame();
         checkpoint?.('first-frame');
         if (!this.options.paused) this.app.start();
+    }
+
+    private renderFirstFrame() {
+        const { renderer, stage } = this.app;
+        const checkpoint = this.options.startupCheckpoint;
+        if (!checkpoint) { renderer.render(stage); return; }
+        // Debug startup traces stop at the first blocking Pixi operation. Limit each category
+        // and restore the normal methods before the ticker or a subsequent frame can run.
+        const restore: (() => void)[] = [];
+        const wrap = (system: any, method: string, phase: string) => {
+            const original = system?.[method];
+            if (typeof original !== 'function') return;
+            const descriptor = Object.getOwnPropertyDescriptor(system, method);
+            let calls = 0;
+            system[method] = function (...args: any[]) {
+                if (calls >= 4) return Reflect.apply(original, this, args);
+                const index = ++calls;
+                const key = phase === 'program' ? args[0]?._key : args[0]?.glProgram?._key;
+                const program = Number.isSafeInteger(key) && key >= 0 ? `-key-${key}` : '';
+                const event = `draw-${phase}-${index}${program}`;
+                checkpoint(`${event}-begin`);
+                const result = Reflect.apply(original, this, args);
+                checkpoint(`${event}-end`);
+                return result;
+            };
+            restore.push(() => {
+                if (descriptor) Object.defineProperty(system, method, descriptor);
+                else delete system[method];
+            });
+        };
+        const webgl = renderer as import('pixi.js').WebGLRenderer;
+        try {
+            wrap(webgl.shader, '_createProgramData', 'program');
+            wrap(webgl.shader, 'bind', 'shader');
+            wrap(webgl.canvasText, 'getTexture', 'text');
+            wrap(webgl.texture, 'onSourceUpdate', 'texture');
+            wrap(webgl.geometry, 'draw', 'geometry');
+            renderer.render(stage);
+        } finally {
+            for (const reset of restore.reverse()) reset();
+        }
     }
 
     private resizeToHost() {

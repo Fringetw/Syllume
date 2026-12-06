@@ -154,8 +154,8 @@
   },
   "ios_patches": {
     "src/components/visualizer/sonnet/createSonnetPixiRuntime.ts": {
-      "reason": "iOS frame-rate cap, settle in-flight handover on pause, and bounded first-frame warmup checkpoints",
-      "patched_sha256": "9c16dec67e4a6f712852bf3959ff83d1f3db64acb229dd3c6fd8e49105c90a2c"
+      "reason": "iOS frame-rate cap, paused handover, bounded warmup and opt-in first-draw operation checkpoints",
+      "patched_sha256": "3d7ee99836b0a16136c68539268c58ad8a538f533019cdf3a9b2b7df8171d73c"
     },
     "src/components/visualizer/lumiere/createLumierePixiRuntime.ts": {
       "reason": "iOS frame-rate cap, settle in-flight handover on pause, and bounded first-frame warmup checkpoints",

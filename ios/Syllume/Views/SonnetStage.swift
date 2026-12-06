@@ -381,7 +381,9 @@ private struct SonnetWebView: UIViewRepresentable {
             if type == "boot", let request, let detail = body["detail"] as? String {
                 let parts = detail.split(separator: "|")
                 guard parts.count == 3, UUID(uuidString: String(parts[0])) == request,
-                      Self.bootCheckpoints.contains(String(parts[1])), let milliseconds = Int(parts[2]),
+                      (Self.bootCheckpoints.contains(String(parts[1])) ||
+                       parts[1].range(of: #"^draw-(program|shader|text|texture|geometry)-[1-4](-key-[0-9]+)?-(begin|end)$"#,
+                                      options: .regularExpression) != nil), let milliseconds = Int(parts[2]),
                       (0...60_000).contains(milliseconds) else { return }
                 stageCheckpoint("boot-\(parts[1]) js=\(milliseconds)ms")
                 return

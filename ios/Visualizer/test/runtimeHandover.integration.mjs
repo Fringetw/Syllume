@@ -103,3 +103,73 @@ for (const hasStagedFrame of [false, true]) {
         await swapped;
     });
 }
+
+function firstDrawFixture(checkpoint, render) {
+    const stage = {};
+    const program = { _key: 17 };
+    const shader = { glProgram: program };
+    const shaderSystem = {
+        _createProgramData(value) {
+            assert.equal(this, shaderSystem);
+            assert.equal(value, program);
+            return program;
+        },
+        bind(value) {
+            assert.equal(this, shaderSystem);
+            assert.equal(value, shader);
+            return this._createProgramData(value.glProgram);
+        },
+    };
+    const texture = { onSourceUpdate() { return this; } };
+    const canvasText = { getTexture() { return this; } };
+    const geometry = Object.create({ draw() { return this; } });
+    const renderer = { shader: shaderSystem, texture, canvasText, geometry,
+        render(value) { assert.equal(this, renderer); assert.equal(value, stage); render(renderer, shader); } };
+    const runtime = Object.assign(Object.create(SonnetPixiRuntime.prototype), {
+        options: { startupCheckpoint: checkpoint }, app: { renderer, stage },
+    });
+    return { runtime, renderer, shader };
+}
+
+test('Sonnet first draw leaves renderer methods untouched when startup tracing is absent', () => {
+    let original;
+    const { runtime, renderer } = firstDrawFixture(undefined, value => {
+        assert.equal(value.shader.bind, original);
+        assert.equal(Object.hasOwn(value.geometry, 'draw'), false);
+    });
+    original = renderer.shader.bind;
+    runtime.renderFirstFrame();
+});
+
+test('Sonnet first-draw tracing preserves calls and restores inherited and owned methods', () => {
+    const events = [];
+    const { runtime, renderer, shader } = firstDrawFixture(event => events.push(event), (value, shader) => {
+        for (let count = 0; count < 7; count++) {
+            assert.equal(value.shader.bind(shader), shader.glProgram);
+            assert.equal(value.canvasText.getTexture(), value.canvasText);
+            assert.equal(value.texture.onSourceUpdate(), value.texture);
+            assert.equal(value.geometry.draw(), value.geometry);
+        }
+    });
+    const before = Object.getOwnPropertyDescriptors(renderer.shader);
+    runtime.renderFirstFrame();
+    assert.deepEqual(Object.getOwnPropertyDescriptors(renderer.shader), before);
+    assert.equal(Object.hasOwn(renderer.geometry, 'draw'), false);
+    assert.equal(events.length, 40);
+    assert.deepEqual(events.slice(0, 4), ['draw-shader-1-key-17-begin', 'draw-program-1-key-17-begin',
+        'draw-program-1-key-17-end', 'draw-shader-1-key-17-end']);
+    renderer.shader.bind(shader);
+    assert.equal(events.length, 40, 'Subsequent frames must not retain the diagnostic wrappers');
+});
+
+test('Sonnet first-draw tracing preserves the original error and restores methods after failure', () => {
+    const events = [];
+    const failure = new Error('GPU operation failed');
+    const { runtime, renderer } = firstDrawFixture(event => events.push(event), value => value.texture.onSourceUpdate());
+    renderer.texture.onSourceUpdate = function () { assert.equal(this, renderer.texture); throw failure; };
+    const original = renderer.texture.onSourceUpdate;
+    assert.throws(() => runtime.renderFirstFrame(), error => error === failure);
+    assert.equal(renderer.texture.onSourceUpdate, original);
+    assert.equal(Object.hasOwn(renderer.geometry, 'draw'), false);
+    assert.deepEqual(events, ['draw-texture-1-begin']);
+});
