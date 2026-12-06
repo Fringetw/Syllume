@@ -2,6 +2,22 @@
 
 獨立分支 `codex/syllume-player-experience`。可供 Windows Sideloadly 重簽的版本為 0.4.0 build 60（`b13ae0d`）。iPhone 安裝、實際出聲與行動網路用量待驗。[未簽署 IPA](https://github.com/Fringetw/Syllume/actions/runs/45380143409/artifacts/14914066563)
 
+## Folia 畫面與版本核對
+
+2026-12-06 核對使用者下載資料夾中的 `Syllume-iOS-0.4.0-unsigned.ipa`，內部版本為 0.4.0 build 34，最低 iOS 17，SHA-256 為 `c4f007d8197f63467812e2ebea7ab6510edfb4cf149250d08d863de17f650946`。單憑外部檔名無法辨認建置號。新側載檔案會以建置號及提交識別碼命名，App 內的開發者診斷亦可檢查版本。
+
+Folia 固定參考版本的「Web 引擎」表示瀏覽器解碼及 Web Audio 輸出。桌面的 YT Music provider 經由 Electron IPC 取得音訊網址，由主程序提供 `folia-ytm://audio/...` 並處理緩衝與 Range。Syllume 的本機與可用獨立音源使用 AVPlayer，YouTube 使用可見的官方 IFrame。畫面上的「極高」為偏好設定，Folia 仍會依歌曲可用格式回傳實際品質。截圖中的精確 Folia 版本尚未確認。[Folia 路徑判定](https://github.com/chthollyphile/folia-major/blob/3125d376557182e25a12c915e39099db13ba63c8/src/components/hifi/playbackRouteSummary.ts) · [Folia YT Music provider](https://github.com/chthollyphile/folia-major/blob/3125d376557182e25a12c915e39099db13ba63c8/src/services/onlineMusic/ytm/ytmProvider.ts) · [Electron 音訊服務](https://github.com/chthollyphile/folia-major/blob/3125d376557182e25a12c915e39099db13ba63c8/electron/ytm/audio.cjs)
+
+## build 61 的進度與流量回歸
+
+`c717824` 已將同一首 Navidrome 原曲的歌詞回應交給字幕引擎重用。回應限定相同帳號、伺服器、歌曲及播放版本，保留轉換前的逐字時間與譯文，手動更換歌詞後失效。另一版本的翻譯仍可由原本的比對流程查詢。正式 Navidrome HTTPS 與 iOS 26.4.1 模擬器為 1/1，原曲 `getLyricsBySongId` 請求由 2 次降至 1 次。同一個 AVPlayerItem 在伺服器延遲 12.209 秒放行後，以速率 1.0 從 0.104 秒前進至 3.201 秒。[XCTest、伺服器請求與截圖](https://github.com/Fringetw/Syllume/actions/runs/45518333556/artifacts/14978213684) · [真實 API、配對與完整下載](https://github.com/Fringetw/Syllume/actions/runs/45518333556/artifacts/14978183706)
+
+`0482079` 修正 YouTube 重開時捨去小數秒的問題，使用官方 `cueVideoById` 保留已確認的位置。待處理的手動定位仍走 `seekTo` 並核對回報時間。短距離定位也必須實際往目標移動，才會結束定位狀態。相同的 JavaScript 回歸由修正前 6/9 轉為 9/9，標準 LF 來源的完整播放橋接測試為 21/21。iOS 26 WebKit、Apple Silicon 全套及官方 IFrame 已分別送驗，結果待核對。[重開回歸](https://github.com/Fringetw/Syllume/actions/runs/47625416095) · [ARM 編譯與全套回歸](https://github.com/Fringetw/Syllume/actions/runs/47625418127) · [官方 IFrame](https://github.com/Fringetw/Syllume/actions/runs/47625455157)
+
+`f4e88c4` 讓首幀著色器暖機略過隱藏場景與尚未啟用的濾鏡。實際 Pixi 濾鏡搭配模擬 GL 計數，停用模糊與 glitch 時的程式連結由 4 個降為 1 個，啟用後仍可載入全部效果。完整標準 LF 渲染測試為 35/35。Intel 模擬器在該版仍於第一次同步繪製中逾時，錄影曲目為 0/1，歌單為 5/5。尚未證明首幀耗時改善，下一步追查阻塞的具體 GL 作業。[Intel 日誌與失敗畫面](https://github.com/Fringetw/Syllume/actions/runs/45518369552/artifacts/14981290183)
+
+`2333ab6` 在 DEBUG 首次繪製時，分段記錄程式建立、shader 綁定、文字處理、紋理上傳及幾何繪製。各類最多四組紀錄，首幀完成或失敗後恢復原始方法，Release 不啟用追蹤。整合測試為 8/8，完整標準 LF 渲染測試為 41/41，離線資源已重新建置並核對來源雜湊。Intel 實際阻塞呼叫仍待該輪日誌確認。[精確繪製追蹤](https://github.com/Fringetw/Syllume/actions/runs/47625730065)
+
 ## build 60 的實際結果
 
 0.3.17 的 iPhone 行動網路診斷記下 14 次 `playbackFailed`，原因碼都是 `providerAuthorizationRequired`。當下的曲目總長 188 秒，播放位置為 0。該次 Navidrome 未登入，內建 M4A 的解碼、暫停與定位檢查通過。以下的 HTTPS 延遲及 WebKit 回歸各自記錄另外重現的故障；原手機上《HELP!!》是否能起播，仍須側載後檢查。
