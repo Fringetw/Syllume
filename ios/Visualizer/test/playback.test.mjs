@@ -140,8 +140,11 @@ function youtubeHarness({ seekStartsPlayback = false, startSeconds = 0, initialS
     const messages = [], calls = []; let now = 0, tick, playerOptions, visibilityChanged;
     const document = { hidden: false, addEventListener(_, callback) { visibilityChanged = callback; } };
     const media = { state: 2, time: 4 };
-    const controls = { playVideo() { calls.push('play'); media.state = 1; }, pauseVideo() { calls.push('pause'); media.state = 2; },
-        seekTo(time) { calls.push(['seek', time]); media.time = time; if (seekStartsPlayback) media.state = 1; },
+    let cue;
+    const controls = { playVideo() { calls.push('play'); media.state = 1; if (cue) { media.time = cue.startSeconds; cue = undefined; } },
+        pauseVideo() { calls.push('pause'); if (media.state !== 5) media.state = 2; },
+        cueVideoById(options) { calls.push(['cue', options.videoId, options.startSeconds]); cue = options; media.state = -1; media.time = 0; },
+        seekTo(time) { calls.push(['seek', time]); cue = undefined; media.time = time; if (seekStartsPlayback) media.state = 1; },
         destroy() { calls.push('destroy'); },
         getPlayerState: () => media.state, getVideoData: () => ({ video_id: 'M7lc1UVf-VE' }), getCurrentTime: () => media.time, getDuration: () => 60 };
     const window = { webkit: { messageHandlers: { youtube: { postMessage: m => messages.push(m) } } } };
@@ -153,7 +156,8 @@ function youtubeHarness({ seekStartsPlayback = false, startSeconds = 0, initialS
     return { messages, calls, media, api: window.FoliaYouTube,
         create() { window.onYouTubeIframeAPIReady(); }, didLoad() { playerOptions.events.onReady(); },
         fail(code) { playerOptions.events.onError({ data: code }); },
-        playerVars() { return playerOptions.playerVars; },
+        playerOptions() { return playerOptions; },
+        finishCue() { media.state = 5; playerOptions.events.onStateChange({ data: 5 }); },
         setHidden(hidden) { document.hidden = hidden; visibilityChanged(); },
         ready() { this.create(); this.didLoad(); }, tick() { now += 250; tick(); } };
 }
@@ -183,15 +187,51 @@ test('discarding an iframe before readiness prevents late playback after a track
     assert.deepEqual(h.messages.map(message => message.type), ['loaded']);
 });
 
-test('a reopened iframe receives the retained start time without seeking before playback', () => {
-    const h = youtubeHarness({ startSeconds: 22, initialSeek: 'retained', seekStartsPlayback: true });
-    h.api.setPlayback(false, 1); h.ready();
-    assert.equal(h.playerVars().start, 22);
-    assert.equal(h.playerVars().autoplay, 0);
-    assert.deepEqual(h.calls, ['pause']);
-    assert.equal(h.messages.at(-1).seekRevision, 'retained');
+test('a reopened iframe cues the exact retained position without playing or sending placeholder clocks', () => {
+    const h = youtubeHarness({ startSeconds: 22.875, initialSeek: 'retained', seekStartsPlayback: true });
+    h.api.setPlayback(false, 1); h.ready(); h.finishCue(); h.tick();
+    assert.equal(h.playerOptions().playerVars.autoplay, 0);
+    assert.equal(h.playerOptions().videoId, undefined, 'Create one cue without loading the video twice');
+    assert.deepEqual(h.calls, [['cue', 'M7lc1UVf-VE', 22.875]]);
+    assert.equal(h.messages.some(message => message.type === 'snapshot'), false);
     h.api.setPlayback(true, 2);
-    assert.deepEqual(h.calls, ['pause', 'play']);
+    h.tick();
+    assert.deepEqual(h.calls, [['cue', 'M7lc1UVf-VE', 22.875], 'play']);
+    assert.equal(h.messages.at(-1).time, 22.875);
+    assert.equal(h.messages.at(-1).seekRevision, 'retained');
+});
+
+test('a fresh video is assigned once and a pending real seek uses seekTo at full precision', () => {
+    const h = youtubeHarness();
+    h.api.setPlayback(false, 1); h.api.seek(17.625, 'new'); h.ready(); h.tick();
+    assert.equal(h.playerOptions().videoId, 'M7lc1UVf-VE');
+    assert.deepEqual(h.calls.filter(Array.isArray), [['seek', 17.625]]);
+    assert.equal(h.messages.at(-1).time, 17.625);
+    assert.equal(h.messages.at(-1).seekRevision, 'new');
+});
+
+test('reopening for playback waits for the cue and respects a newer pause while it is loading', () => {
+    const h = youtubeHarness({ startSeconds: 0.625 });
+    h.api.setPlayback(true, 1); h.ready();
+    h.api.setPlayback(false, 2); h.finishCue(); h.tick();
+    assert.deepEqual(h.calls, [['cue', 'M7lc1UVf-VE', 0.625]]);
+    assert.equal(h.messages.some(message => message.type === 'snapshot'), false);
+    h.api.setPlayback(true, 3); h.tick();
+    assert.equal(h.media.time, 0.625);
+    assert.equal(h.messages.at(-1).commandRevision, 3);
+});
+
+test('an explicit paused rewind supersedes the retained cue and its previous seek token', () => {
+    const h = youtubeHarness({ startSeconds: 22.875, initialSeek: 'old', seekStartsPlayback: true });
+    h.api.setPlayback(false, 1); h.ready();
+    h.api.seek(22.625, 'superseded'); h.api.seek(22.375, 'rewind');
+    h.finishCue(); h.tick();
+    assert.deepEqual(h.calls.filter(Array.isArray), [['cue', 'M7lc1UVf-VE', 22.875], ['seek', 22.375]]);
+    assert.equal(h.messages.at(-1).time, 22.375);
+    assert.equal(h.messages.at(-1).seekRevision, 'rewind');
+    assert.equal(h.media.state, 2);
+    h.api.setPlayback(true, 2); h.tick();
+    assert.equal(h.messages.at(-1).time, 22.375);
 });
 
 test('a hidden document pauses without consuming the next native play command', () => {

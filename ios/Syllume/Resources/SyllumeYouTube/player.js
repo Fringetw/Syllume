@@ -2,6 +2,7 @@
 let player, ready = false, wants = false, revision = -1, awaiting = false, pendingSeek = null;
 let attempts = 0, lastCommand = 0, stopped = false;
 let seekRevision = initialSeek || null;
+let idleCue = startSeconds > 0, awaitingCueClock = idleCue;
 const emit = (type, extra = {}) => window.webkit.messageHandlers.youtube.postMessage({ type, session, ...extra });
 let waitingForVisibleCommand = true;
 let lastVisibilityRequest = -Infinity;
@@ -15,9 +16,11 @@ const requestVisibleCommand = () => {
 const applyPlayback = () => {
     if (!ready || stopped || revision < 0) return;
     lastCommand = performance.now(); attempts++;
-    canPlay() ? player.playVideo() : player.pauseVideo();
+    if (canPlay()) { idleCue = false; player.playVideo(); }
+    else if (!idleCue) player.pauseVideo();
 };
 const applySeek = ({ time, command }) => {
+    idleCue = false; awaitingCueClock = false;
     player.seekTo(time, true);
     seekRevision = command;
     if (!canPlay()) {
@@ -37,8 +40,14 @@ const snapshot = () => {
     if (awaiting && ((wants && state === 1) || (!wants && [-1, 0, 2, 5].includes(state)))) awaiting = false;
     else if (awaiting && performance.now() - lastCommand >= 750 && attempts < 4) applyPlayback();
     if (!awaiting && (state === 1 || state === 2)) wants = state === 1;
+    const time = player.getCurrentTime() || 0;
+    // A cue may report zero before any media is loaded. Only actual media can replace the retained clock.
+    if (awaitingCueClock) {
+        if (state !== 1 && state !== 2 || time <= 0) return;
+        idleCue = false; awaitingCueClock = false;
+    }
     emit('snapshot', { videoID: data.video_id || videoID, commandRevision: revision, seekRevision, state,
-        time: player.getCurrentTime() || 0, duration: player.getDuration() || 0,
+        time, duration: player.getDuration() || 0,
         title: data.title || '', author: data.author || '' });
 };
 window.FoliaYouTube = {
@@ -60,18 +69,26 @@ window.FoliaYouTube = {
     },
 };
 const timeout = setTimeout(() => emit('error', { code: -1 }), 25000);
+const finishReady = () => {
+    ready = true; clearTimeout(timeout);
+    if (pendingSeek !== null) { applySeek(pendingSeek); pendingSeek = null; }
+    applyPlayback(); snapshot();
+};
 window.onYouTubeIframeAPIReady = () => {
     if (stopped) return;
-    player = new YT.Player('player', { width: '100%', height: '100%', videoId: videoID,
-        playerVars: { playsinline: 1, controls: 1, autoplay: 0, origin, widget_referrer: origin, start: startSeconds },
+    player = new YT.Player('player', { width: '100%', height: '100%', ...(startSeconds > 0 ? {} : { videoId: videoID }),
+        playerVars: { playsinline: 1, controls: 1, autoplay: 0, origin, widget_referrer: origin },
         events: {
             onReady() {
                 if (stopped) return;
-                ready = true; clearTimeout(timeout);
-                if (pendingSeek !== null) { applySeek(pendingSeek); pendingSeek = null; }
-                applyPlayback(); snapshot();
+                if (startSeconds > 0) player.cueVideoById({ videoId: videoID, startSeconds });
+                else finishReady();
             },
-            onStateChange: snapshot,
+            onStateChange(event) {
+                if (stopped) return;
+                if (!ready && startSeconds > 0 && event.data === 5) finishReady();
+                else snapshot();
+            },
             onAutoplayBlocked() {
                 if (stopped || !canPlay()) return;
                 awaiting = false; wants = false; emit('blocked', { commandRevision: revision });

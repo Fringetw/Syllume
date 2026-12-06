@@ -162,6 +162,19 @@ enum YouTubeChecks {
         frame(2, 46.5, .seconds(57), seek: player.seekRevision)
         precondition(!player.isSeeking && !player.wantsPlayback && player.position == 46.5 && player.failure == nil)
 
+        for target in [46.875, 46.25, 46.25] {
+            let previous = player.position
+            player.seek(to: target, now: base + .seconds(57))
+            let command = player.seekRevision
+            if target != previous {
+                frame(2, previous, .seconds(57), seek: command)
+                frame(2, previous + (target > previous ? -0.125 : 0.125), .seconds(57), seek: command)
+                precondition(player.isSeeking && player.position == target,
+                             "A frozen or wrong-direction clock cannot acknowledge a short paused seek")
+            }
+            frame(2, target, .seconds(57), seek: command)
+            precondition(!player.isSeeking && !player.wantsPlayback && player.position == target)
+        }
         player.seek(to: 55, now: base + .seconds(58))
         let beforeHide = updates
         player.setVisible(false)

@@ -94,13 +94,13 @@ struct YouTubePlayerView: UIViewRepresentable {
                 #if DEBUG
                 lastPrintedSnapshot = nil
                 #endif
-                // A new iframe can start from the retained position without seeking a paused, unloaded video.
-                let start = Int(player.position.rounded(.down))
-                sentSeek = input.requestSeek
+                // An unsettled user seek still needs a seekTo command and its own acknowledgment.
+                let start = player.isSeeking ? 0 : player.position
+                sentSeek = player.isSeeking ? nil : input.requestSeek
                 let bundle = (Bundle.main.bundleIdentifier ?? "org.folia.community.ios").lowercased()
                 let origin = "https://" + bundle
                 view.loadHTMLString(Self.html(video: video.id, session: input.requestSession.uuidString,
-                                              origin: origin, start: start, seek: input.requestSeek), baseURL: URL(string: origin))
+                                              origin: origin, start: start, seek: sentSeek), baseURL: URL(string: origin))
                 return
             }
             // WebKit pauses the actual media immediately, even before the IFrame API is ready.
@@ -257,8 +257,8 @@ struct YouTubePlayerView: UIViewRepresentable {
                   constructor(id,options){
                     this.o=options;this.a=new Audio();this.a.loop=true;this.a.preload='auto';
                     // Keep the video timeline while the repeating fixture starts at the beginning of its clip.
-                    this.clockOffset=options.playerVars.start;this.lastMediaTime=0;
-                    document.getElementById(id).textContent='本機播放測試';
+                    this.clockOffset=0;this.lastMediaTime=0;this.cued=false;
+                    this.display=document.getElementById(id);this.display.textContent='本機播放測試';
                     if(\(tracesPlayback)) {
                       for(const event of ['loadedmetadata','canplay','waiting','stalled','playing','pause']) {
                         this.a.addEventListener(event,()=>this.trace(event));
@@ -273,7 +273,13 @@ struct YouTubePlayerView: UIViewRepresentable {
                     emit('fixture-media',{event,readyState:this.a.readyState,networkState:this.a.networkState,
                       paused:this.a.paused,time:this.a.currentTime,hidden:document.hidden});
                   }
+                  cueVideoById({startSeconds}){
+                    this.clockOffset=startSeconds;this.lastMediaTime=0;this.cued=true;
+                    this.display.textContent='本機待播位置 '+startSeconds.toFixed(3);
+                    this.o.events.onStateChange({data:5});
+                  }
                   playVideo(){
+                    this.cued=false;
                     this.trace('play-request');
                     this.a.play().then(()=>this.o.events.onStateChange()).catch(error=>{
                       if(error.name==='AbortError') this.trace('play-aborted');
@@ -283,8 +289,9 @@ struct YouTubePlayerView: UIViewRepresentable {
                   }
                   pauseVideo(){this.a.pause();this.o.events.onStateChange();}
                   getVideoData(){return {video_id:videoID,title:'本機播放測試',author:'Syllume'};}
-                  getPlayerState(){return this.a.paused?2:(this.a.seeking || this.a.readyState<3?3:1);}
+                  getPlayerState(){return this.cued?5:(this.a.paused?2:(this.a.seeking || this.a.readyState<3?3:1));}
                   getCurrentTime(){
+                    if(this.cued) return 0;
                     const time=this.a.currentTime;
                     // The short fixture clip repeats underneath a longer simulated video timeline.
                     if(this.lastMediaTime-time>this.a.duration/2) this.clockOffset+=this.a.duration;
@@ -293,6 +300,7 @@ struct YouTubePlayerView: UIViewRepresentable {
                   }
                   getDuration(){return {'6AR6Oc0-4NQ':236,'3NNhrqHZqlI':256,'z2tDtdHHAHg':188}[videoID] || (Number.isFinite(this.a.duration)?this.a.duration:30);}
                   seekTo(time){
+                    this.cued=false;
                     const mediaTime=time % this.a.duration;
                     this.clockOffset=time-mediaTime;this.lastMediaTime=mediaTime;this.a.currentTime=mediaTime;
                   }
@@ -305,7 +313,7 @@ struct YouTubePlayerView: UIViewRepresentable {
             return "<script src=\"https://www.youtube.com/iframe_api\" onerror=\"emit('error',{code:-1})\"></script>"
         }
 
-        static func html(video: String, session: String, origin: String, start: Int, seek: UUID?) -> String {
+        static func html(video: String, session: String, origin: String, start: Double, seek: UUID?) -> String {
             // The strings are validated identifiers, never free-form titles or lyrics.
             """
             <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">

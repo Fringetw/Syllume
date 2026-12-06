@@ -20,6 +20,12 @@ final class YouTubePlayback {
         func canSettle(_ snapshot: YouTubeSnapshot, duration: Double, now: ContinuousClock.Instant) -> Bool {
             guard ![-1, 3, 5].contains(snapshot.state),
                   !(snapshot.state == 0 && duration > 0 && time < duration - 1) else { return false }
+            let requestedChange = time - previousPosition
+            if abs(requestedChange) > 0.001 {
+                let movement = requestedChange > 0 ? snapshot.time - previousPosition : previousPosition - snapshot.time
+                // Even a subsecond seek must move the clock toward the target before applying keyframe tolerance.
+                guard movement >= min(0.02, abs(requestedChange) / 2) else { return false }
+            }
             let distance = abs(snapshot.time - time)
             if distance <= 1.5 { return true }
             // YouTube can settle on an earlier keyframe. A stable sample at the old position is not an acknowledgment.

@@ -1322,7 +1322,7 @@ final class SyllumeUITests: XCTestCase {
         XCTAssertTrue(advanced, "Official IFrame \(videoID) did not advance by two seconds. Last media sample: \(lastSample)")
     }
 
-    func testYouTubeSongAutomaticallyPlaysVisibleOriginal() {
+    func testYouTubeSongAutomaticallyPlaysVisibleOriginal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--youtube-sync-fixture", "--youtube-sync-reset", "--youtube-device-playback-regression",
@@ -1363,7 +1363,14 @@ final class SyllumeUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 15), .completed)
         let rail = app.descendants(matching: .any)["playbackProgress"].firstMatch
         XCTAssertTrue(rail.waitForExistence(timeout: 10))
-        rail.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5)).tap()
+        // Choose a whole input point near 48% which maps to a fractional second on this screen.
+        let width = rail.frame.width
+        let firstPoint = (width * 0.48).rounded()
+        let tapPoint = try XCTUnwrap((0..<5).map { firstPoint + CGFloat($0) }.first { point in
+            let seconds = point / width * 188
+            return abs(seconds - seconds.rounded()) > 0.25
+        })
+        rail.coordinate(withNormalizedOffset: CGVector(dx: tapPoint / width, dy: 0.5)).tap()
         let sought = expectation(for: NSPredicate { _, _ in
             let value = transport.value as? String ?? ""
             guard value.hasSuffix("|paused"), let first = value.split(separator: "|").first,
@@ -1372,6 +1379,16 @@ final class SyllumeUITests: XCTestCase {
         }, evaluatedWith: transport)
         XCTAssertEqual(XCTWaiter.wait(for: [sought], timeout: 18), .completed,
                        "Expected the paused iframe fixture to seek near 90s. Got \(String(describing: transport.value)).")
+
+        let retainedTime = probeTime(transport)
+        XCTAssertGreaterThan(abs(retainedTime - retainedTime.rounded()), 0.05)
+        app.buttons["關閉播放畫面"].tap()
+        app.buttons["openMiniPlayer"].tap()
+        let cue = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "本機待播位置 ")).firstMatch
+        XCTAssertTrue(cue.waitForExistence(timeout: 25), "The rebuilt iframe should cue the paused position.")
+        let cueTime = try XCTUnwrap(Double(cue.label.replacingOccurrences(of: "本機待播位置 ", with: "")))
+        XCTAssertEqual(cueTime, retainedTime, accuracy: 0.005)
+        XCTAssertEqual(toggle.label, "播放")
 
         toggle.tap()
         let retried = expectation(for: NSPredicate(format: "label == %@", "YouTube 播放指令已重送"), evaluatedWith: transport)
